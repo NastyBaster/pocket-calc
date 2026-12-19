@@ -293,7 +293,8 @@
     op: null,           // "+", "-", "*", "/"
     lastOp: null,       // for repeating "="
     lastOperand: null,
-    settled: false,     // true right after "=" or "%"
+    settled: false,     // true right after "=" or a standalone "%"
+    fresh: false,       // true when the next digit starts a new entry (a "%" operand)
     error: null,        // error message string
     current: 0          // numeric value of what is displayed
   };
@@ -426,6 +427,7 @@
     state.lastOp = null;
     state.lastOperand = null;
     state.settled = false;
+    state.fresh = false;
     state.error = null;
     state.current = 0;
   }
@@ -434,6 +436,11 @@
     if (state.error) reset();
     if (state.settled) {
       reset();
+    }
+    if (state.fresh) {
+      // A percent result is an operand, not a number still being typed.
+      state.entry = null;
+      state.fresh = false;
     }
     if (state.entry === null) state.entry = "";
     var digitsOnly = state.entry.replace(/[-.]/g, "");
@@ -447,6 +454,10 @@
   function decimal() {
     if (state.error) reset();
     if (state.settled) reset();
+    if (state.fresh) {
+      state.entry = null;
+      state.fresh = false;
+    }
     if (state.entry === null) state.entry = "0";
     if (state.entry.indexOf(".") !== -1) return;
     state.entry += ".";
@@ -517,13 +528,39 @@
     render();
   }
 
+  // A number as a plain entry string, so the display and the parser agree.
+  function numberToEntry(n) {
+    var text = String(n);
+    if (text.indexOf("e") === -1 && text.indexOf("E") === -1) return text;
+    var fixed = n.toFixed(20);
+    if (fixed.indexOf(".") !== -1) fixed = fixed.replace(/0+$/, "").replace(/\.$/, "");
+    return fixed;
+  }
+
+  // Percent the way a phone calculator does it: after + or − it is that share of
+  // the first operand; on its own or after × or ÷ it is the value over one hundred.
   function percent() {
     if (state.error) return;
     var value = currentValue();
-    var result = toDigits(value / 100);
+    var pending = state.acc !== null && state.op !== null;
+    var share = pending && (state.op === "+" || state.op === "-");
+    var result = toDigits(share ? state.acc * value / 100 : value / 100);
+    if (!isFinite(result)) {
+      fail("Result is too large");
+      render();
+      return;
+    }
     state.current = result;
-    state.entry = null;
-    state.settled = true;
+    if (pending) {
+      // Keep the pending operation and make the percent amount its second operand.
+      state.entry = numberToEntry(result);
+      state.settled = false;
+      state.fresh = true;
+    } else {
+      state.entry = null;
+      state.settled = true;
+      state.fresh = false;
+    }
     render();
   }
 
